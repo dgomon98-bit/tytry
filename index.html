@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+    <title>Парковки Москвы — интерактивная карта</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="https://api-maps.yandex.ru/2.1/?apikey={{ yandex_api_key }}&lang=ru_RU" type="text/javascript"></script>
+</head>
+<body>
+    <div class="app-container">
+        <!-- Боковая панель управления -->
+        <div class="control-panel">
+            <h2>🚗 Парковки Москвы</h2>
+            <div class="filter-buttons">
+                <button id="showAll" class="active">Все парковки</button>
+                <button id="showFree">🟢 Свободные</button>
+                <button id="showBusy">🔴 Занятые</button>
+            </div>
+            <div class="parking-list" id="parkingList">
+                <!-- Список парковок будет загружен через JS -->
+                <p>Загрузка данных...</p>
+            </div>
+        </div>
+        <!-- Контейнер карты -->
+        <div class="map-container">
+            <div id="map"></div>
+        </div>
+    </div>
+
+    <script>
+        // Ваш существующий JavaScript код инициализации карты, загрузки данных и т.д.
+        // Ниже — лишь пример адаптации (добавьте ваш код сюда или оставьте как есть)
+        
+        let map;
+        let allParkings = [];
+        let currentFilter = 'all'; // 'all', 'free', 'busy'
+
+        // Функция инициализации карты
+        function initMap() {
+            map = new ymaps.Map('map', {
+                center: [55.751574, 37.573856],
+                zoom: 11,
+                controls: ['zoomControl', 'fullscreenControl']
+            });
+            loadParkings();
+        }
+
+        // Загрузка данных с сервера
+        function loadParkings() {
+            fetch('/api/parkings')
+                .then(response => response.json())
+                .then(data => {
+                    allParkings = data;
+                    renderParkingList();
+                    applyFilter();
+                })
+                .catch(err => console.error('Ошибка загрузки:', err));
+        }
+
+        // Отображение списка парковок
+        function renderParkingList() {
+            const listEl = document.getElementById('parkingList');
+            if (!allParkings.length) {
+                listEl.innerHTML = '<p>Нет данных о парковках</p>';
+                return;
+            }
+            let html = '<ul class="parking-items">';
+            allParkings.forEach(p => {
+                const statusClass = p.free_spaces > 0 ? 'free' : 'busy';
+                const statusText = p.free_spaces > 0 ? `🟢 Свободно: ${p.free_spaces}` : '🔴 Занято';
+                html += `<li class="parking-item" data-id="${p.id}" data-status="${p.free_spaces > 0 ? 'free' : 'busy'}">
+                            <strong>${p.name}</strong><br>
+                            <span class="${statusClass}">${statusText}</span><br>
+                            <small>${p.address}</small>
+                        </li>`;
+            });
+            html += '</ul>';
+            listEl.innerHTML = html;
+
+            // Добавляем клик по элементу списка для центрирования карты
+            document.querySelectorAll('.parking-item').forEach(item => {
+                item.addEventListener('click', () => {
+                    const id = parseInt(item.dataset.id);
+                    const parking = allParkings.find(p => p.id === id);
+                    if (parking && map) {
+                        map.setCenter([parking.lat, parking.lon], 16);
+                    }
+                });
+            });
+        }
+
+        // Фильтрация меток на карте и подсветка списка
+        function applyFilter() {
+            // Очистить карту от старых меток
+            if (map.geoObjects) {
+                map.geoObjects.removeAll();
+            }
+
+            let filtered = allParkings;
+            if (currentFilter === 'free') {
+                filtered = allParkings.filter(p => p.free_spaces > 0);
+            } else if (currentFilter === 'busy') {
+                filtered = allParkings.filter(p => p.free_spaces === 0);
+            }
+
+            // Добавить метки на карту
+            filtered.forEach(parking => {
+                const color = parking.free_spaces > 0 ? '#1e9c50' : '#e62424';
+                const placemark = new ymaps.Placemark([parking.lat, parking.lon], {
+                    balloonContent: `<b>${parking.name}</b><br>${parking.address}<br>Свободно: ${parking.free_spaces}`
+                }, {
+                    preset: 'islands#circleIcon',
+                    iconColor: color
+                });
+                map.geoObjects.add(placemark);
+            });
+
+            // Подсветить выбранные элементы в списке
+            document.querySelectorAll('.parking-item').forEach(item => {
+                const status = item.dataset.status;
+                if (currentFilter === 'all') {
+                    item.style.display = 'block';
+                } else if (currentFilter === 'free' && status === 'free') {
+                    item.style.display = 'block';
+                } else if (currentFilter === 'busy' && status === 'busy') {
+                    item.style.display = 'block';
+                } else {
+                    item.style.display = 'none';
+                }
+            });
+        }
+
+        // Обработчики кнопок фильтров
+        document.getElementById('showAll').addEventListener('click', () => {
+            currentFilter = 'all';
+            applyFilter();
+            setActiveButton('showAll');
+        });
+        document.getElementById('showFree').addEventListener('click', () => {
+            currentFilter = 'free';
+            applyFilter();
+            setActiveButton('showFree');
+        });
+        document.getElementById('showBusy').addEventListener('click', () => {
+            currentFilter = 'busy';
+            applyFilter();
+            setActiveButton('showBusy');
+        });
+
+        function setActiveButton(activeId) {
+            ['showAll', 'showFree', 'showBusy'].forEach(id => {
+                const btn = document.getElementById(id);
+                if (id === activeId) {
+                    btn.classList.add('active');
+                } else {
+                    btn.classList.remove('active');
+                }
+            });
+        }
+
+        // Адаптация: перерисовка карты при изменении размера окна
+        window.addEventListener('resize', function() {
+            if (map && map.container.fitToViewport) {
+                map.container.fitToViewport();
+            }
+        });
+
+        ymaps.ready(initMap);
+    </script>
+</body>
+</html>
